@@ -326,7 +326,14 @@ func _reload_if_changed() -> void:
 		modified_times.clear()
 		_aliases.clear()
 		_alias_scripts.clear()
-	
+	# home is missing on first run until _singleton_ready writes the starter file, and the
+	# settings_changed reload can run before that
+	if not DirAccess.dir_exists_absolute(dir):
+		modified_times.clear()
+		_aliases.clear()
+		_alias_scripts.clear()
+		return
+
 	var dirty = false
 	var paths := PackedStringArray()
 	for f in DirAccess.get_files_at(dir):
