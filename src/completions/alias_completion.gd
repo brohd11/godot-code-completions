@@ -2,9 +2,14 @@ extends EditorCodeCompletion
 #! gdp-strip-cast CaretContext
 
 const UNode = UtilsRemote.UNode
+const UOs = UtilsRemote.UOs
 
-const DEFAULT_ALIAS_DIR = "res://aliases/"
+# exactly one dir is used: setting (when not home) -> project -> home. They never merge.
+const HOME_ALIAS_DIR = "~/.godot/addons/code_completions/" # also the setting default
+const PROJECT_ALIAS_DIR = "res://.addons/code_completions/"
 const ALIAS_SCRIPT_NAME = "aliases.gd"
+# a string, not a preload: default_alias reaches this script through the singleton
+const DEFAULT_ALIAS_SCRIPT_PATH = "res://addons/code_completions/src/class/default_alias.gd" #! gdp-dependency
 const DISPLAY_MAX = 60
 const ELLIPSIS = "…"
 const PLACEHOLDER = "placeholder"
@@ -17,10 +22,14 @@ const INVALID_ARGS = "/ invalid args"
 const HINT_MARKER = "\uFFFF"
 
 var _enable:bool = true
-var _alias_dir:String = DEFAULT_ALIAS_DIR
+var _alias_dir:String = HOME_ALIAS_DIR
 
 var modified_times:= {}
 var _aliases:= {}
+var _active_dir:= ""
+# alias Callables hold only the script's id, so the scripts are kept alive here
+var _alias_scripts:Array[Script] = []
+static var _warned_dirs:= {}
 
 var _code_hint_line:int = -1
 
@@ -33,7 +42,7 @@ func _get_completion_settings() -> Dictionary:
 
 func register_editor_settings(settings_helper:SettingHelperEditor):
 	settings_helper.subscribe_property(self, &"_enable", EditorSet.ENABLE, true)
-	settings_helper.subscribe_property(self, &"_alias_dir", EditorSet.DIRECTORY, DEFAULT_ALIAS_DIR)
+	settings_helper.subscribe_property(self, &"_alias_dir", EditorSet.DIRECTORY, HOME_ALIAS_DIR)
 	settings_helper.settings_changed.connect(_on_editor_settings_changed)
 
 func _on_editor_settings_changed():
@@ -50,7 +59,11 @@ func _on_text_changed():
 		code_edit.code_completion_requested.emit()
 
 func _singleton_ready() -> void:
-	ExampleAlias.write_file()
+	_alias_dir = EditorSet.get_dir() # the settings helper hasn't subscribed yet
+	# the starter file only ever goes to home, and only when no other location won
+	var home = normalize_dir(HOME_ALIAS_DIR)
+	if resolve_alias_dir(_alias_dir) == home and not has_alias_script(home):
+		ExampleAlias.write_file(home)
 	_reload_if_changed()
 	ScriptEditorRef.subscribe(ScriptEditorRef.Event.TEXT_CHANGED, _on_text_changed)
 
@@ -307,39 +320,86 @@ func _collect_names(caret_context:CaretContext) -> Dictionary:
 
 
 func _reload_if_changed() -> void:
-	var dir = _alias_dir.strip_edges()
-	if dir == "":
-		return
+	var dir = resolve_alias_dir(_alias_dir)
+	if dir != _active_dir:
+		_active_dir = dir
+		modified_times.clear()
+		_aliases.clear()
+		_alias_scripts.clear()
+	
 	var dirty = false
-	var files = DirAccess.get_files_at(dir)
-	for f in files:
+	var paths := PackedStringArray()
+	for f in DirAccess.get_files_at(dir):
 		if f.get_extension() != "gd":
 			continue
 		var path = dir.path_join(f)
+		paths.append(path)
 		var mtime = FileAccess.get_modified_time(path)
 		if mtime != modified_times.get(path, 0):
 			dirty = true
 		modified_times[path] = mtime
+	if paths.size() != modified_times.size(): # a file was removed
+		dirty = true
+		for path in modified_times.keys():
+			if not paths.has(path):
+				modified_times.erase(path)
 	
-	if not dirty and not _aliases.is_empty():
+	if not dirty:
 		return
 	
-	
 	_aliases.clear()
+	_alias_scripts.clear()
 	var errors := []
-	for f in files:
-		if f.get_extension() != "gd":
-			continue
-		var path = dir.path_join(f)
-		if FileAccess.file_exists(path):
-			var script = load(path)
-			if script is Script:
-				errors.append_array(collect_script_aliases(script, _aliases))
-			else:
-				errors.append("%s is not a script." % path.get_file())
+	for path in paths:
+		# REPLACE: ~ and hidden res:// dirs are never rescanned, so a cached script would go stale
+		var script = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE)
+		if script is Script:
+			_alias_scripts.append(script)
+			errors.append_array(collect_script_aliases(script, _aliases))
+		else:
+			errors.append("%s is not a script." % path.get_file())
 	
 	for error in errors:
 		printerr("Code Completions - aliases: %s" % error)
+
+
+## "~" -> the user's home dir; anything else is returned as is.
+static func expand_home(path:String) -> String:
+	path = path.strip_edges()
+	if path == "~" or path.begins_with("~/"):
+		var home = UOs.get_home_dir()
+		if home is String and home != "":
+			return home + path.substr(1)
+	return path
+
+static func normalize_dir(dir:String) -> String:
+	dir = expand_home(dir)
+	if dir == "":
+		return dir
+	return dir.simplify_path().trim_suffix("/")
+
+static func has_alias_script(dir:String) -> bool:
+	return dir != "" and FileAccess.file_exists(dir.path_join(ALIAS_SCRIPT_NAME))
+
+## The single dir aliases load from: setting (when not home) -> project -> home.
+## A dir only counts when it holds ALIAS_SCRIPT_NAME.
+static func resolve_alias_dir(setting_dir:String, project_dir:=PROJECT_ALIAS_DIR, home_dir:=HOME_ALIAS_DIR) -> String:
+	var setting = normalize_dir(setting_dir)
+	var home = normalize_dir(home_dir)
+	if setting != "" and setting != home:
+		if has_alias_script(setting):
+			return setting
+		_warn_missing_setting_dir(setting)
+	var project = normalize_dir(project_dir)
+	if has_alias_script(project):
+		return project
+	return home
+
+static func _warn_missing_setting_dir(dir:String) -> void:
+	if _warned_dirs.has(dir): # resolve runs on every script change
+		return
+	_warned_dirs[dir] = true
+	printerr("Code Completions - aliases: no %s in '%s', falling back." % [ALIAS_SCRIPT_NAME, dir])
 
 
 ## const entry: fixed text, so there are no arguments and nothing to substitute.
@@ -571,36 +631,36 @@ class EditorSet:
 	const ENABLE = &"plugin/code_completion/alias/enable"
 	const DIRECTORY = &"plugin/code_completion/alias/directory"
 	
+	## read directly: _singleton_ready runs before the settings helper subscribes
 	static func get_dir() -> String:
 		var ed_set = EditorInterface.get_editor_settings()
 		if ed_set.has_setting(DIRECTORY):
 			return ed_set.get_setting(DIRECTORY)
-		ed_set.set_setting(DIRECTORY, DEFAULT_ALIAS_DIR)
-		return DEFAULT_ALIAS_DIR
+		return HOME_ALIAS_DIR
 
 
 
 
 class ExampleAlias:
-	static func write_file(force_write:bool=false):
-		var dir = EditorSet.get_dir()
-		if not force_write and DirAccess.dir_exists_absolute(dir):
+	static func write_file(dir:String):
+		DirAccess.make_dir_recursive_absolute(dir)
+		var f = FileAccess.open(dir.path_join(ALIAS_SCRIPT_NAME), FileAccess.WRITE)
+		if f == null:
+			printerr("Code Completions - aliases: could not write to '%s'." % dir)
 			return
-		var path = dir.path_join("aliases.gd")
-		if not FileAccess.file_exists(path):
-			var def_path = "res://addons/code_completions/src/class/default_alias.gd" #! ensure_path
-			DirAccess.make_dir_recursive_absolute(dir)
-			var f = FileAccess.open(path, FileAccess.WRITE)
-			# texts split because placholder in comment header problematic
-			var to_store = TEXT + BUILTIN_TEXT % def_path
-			f.store_string(to_store)
-			f.close()
+		f.store_string(get_text())
+		f.close()
+	
+	static func get_text() -> String:
+		return TEMPLATE.format({"default_alias_path": DEFAULT_ALIAS_SCRIPT_PATH})
 	
 	
-	const TEXT:String = \
+	const TEMPLATE:String = \
 """
-## aliases are defined in a script inside the aliases folder (editor settings)
-## constants that are String or Array are gathered and used directly.
+## Aliases load from one dir, the first holding aliases.gd: the editor setting
+## (plugin/code_completion/alias/directory, when changed), res://.addons/code_completions/,
+## then ~/.godot/addons/code_completions/. Every .gd in that dir is read.
+## Constants that are String or Array are gathered and used directly.
 ## placeholders (% style) can be used and will be subbed automatically
 ## member_name/arg/arg - this is the format to pass placeholders to 
 ## the member's text
@@ -612,12 +672,9 @@ class ExampleAlias:
 
 const example_arr := ["option1", "option2"]
 const ready := "func _ready() -> void:\n\tpass"
-"""
 
-	const BUILTIN_TEXT:String = \
-""" 
 #region Builtins
-const DefaultAliases = preload("%s")
+const DefaultAliases = preload("{default_alias_path}")
 
 static func fori(collection):
 	return DefaultAliases.fori(collection)

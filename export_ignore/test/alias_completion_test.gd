@@ -61,6 +61,9 @@ static func run_tests() -> Dictionary:
 	_test_apply_indent_no_op()
 	_test_line_indent()
 	_test_shipped_script_collects()
+	_test_resolve_alias_dir()
+	_test_expand_home()
+	_test_template_path()
 
 	var output:Array[String] = []
 	output.append("alias_completion: %d passed, %d failed" % [_passed, _failures.size()])
@@ -568,7 +571,7 @@ static func _test_line_indent() -> void:
 
 
 static func _test_shipped_script_collects() -> void:
-	var path = AliasCompletion.DEFAULT_ALIAS_DIR.path_join(AliasCompletion.ALIAS_SCRIPT_NAME)
+	var path = AliasCompletion.PROJECT_ALIAS_DIR.path_join(AliasCompletion.ALIAS_SCRIPT_NAME)
 	if not FileAccess.file_exists(path):
 		return # dev repo only, absent in a released plugin
 	var script = load(path)
@@ -605,3 +608,56 @@ static func _check(condition:bool, message:String) -> void:
 		_passed += 1
 	else:
 		_failures.append(message)
+
+
+const RESOLVE_ROOT = "res://.godot/addons/code_completions/alias_resolve_test"
+
+static func _make_alias_dir(dir:String, with_script:bool) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path = dir.path_join(AliasCompletion.ALIAS_SCRIPT_NAME)
+	if with_script:
+		var f = FileAccess.open(path, FileAccess.WRITE)
+		f.store_string("const a = \"a\"\n")
+		f.close()
+	elif FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+
+
+static func _test_resolve_alias_dir() -> void:
+	var setting = RESOLVE_ROOT.path_join("setting")
+	var project = RESOLVE_ROOT.path_join("project")
+	var home = RESOLVE_ROOT.path_join("home")
+	var resolve = func(s:String) -> String: return AliasCompletion.resolve_alias_dir(s, project, home)
+
+	_make_alias_dir(setting, true)
+	_make_alias_dir(project, true)
+	_make_alias_dir(home, true)
+	_check(resolve.call(setting + "/") == setting, "resolve: setting with aliases.gd wins")
+	_check(resolve.call(home) == project, "resolve: setting equal to home is skipped for project")
+	_check(resolve.call("") == project, "resolve: empty setting goes to project")
+
+	_make_alias_dir(setting, false)
+	_check(resolve.call(setting) == project, "resolve: setting without aliases.gd falls through")
+
+	_make_alias_dir(project, false)
+	_check(resolve.call(setting) == home, "resolve: no project falls through to home")
+	_make_alias_dir(home, false)
+	_check(resolve.call(setting) == home, "resolve: home is the fallback even when empty")
+
+	_check(AliasCompletion.resolve_alias_dir(AliasCompletion.HOME_ALIAS_DIR, project, AliasCompletion.HOME_ALIAS_DIR)
+			== AliasCompletion.normalize_dir(AliasCompletion.HOME_ALIAS_DIR), "resolve: '~' setting reads as home")
+
+
+static func _test_expand_home() -> void:
+	var home = AliasCompletion.expand_home("~")
+	_check(home != "~" and not home.begins_with("~"), "expand home: '~' expanded -> %s" % home)
+	_check(AliasCompletion.expand_home("~/a/b") == home + "/a/b", "expand home: subpath kept")
+	_check(AliasCompletion.expand_home("res://~x") == "res://~x", "expand home: non-leading untouched")
+	_check(AliasCompletion.normalize_dir("~/a/b/") == home + "/a/b", "normalize: trailing slash trimmed")
+
+
+static func _test_template_path() -> void:
+	var text = AliasCompletion.ExampleAlias.get_text()
+	_check(text.contains('preload("%s")' % AliasCompletion.DEFAULT_ALIAS_SCRIPT_PATH), "template: default alias path filled")
+	_check(not text.contains("{default_alias_path}"), "template: no leftover placeholder")
+	_check(FileAccess.file_exists(AliasCompletion.DEFAULT_ALIAS_SCRIPT_PATH), "template: default alias script exists")

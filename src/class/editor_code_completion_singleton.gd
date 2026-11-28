@@ -35,6 +35,7 @@ const AliasCompletion = preload("res://addons/code_completions/src/completions/a
 const NewIns = preload("res://addons/code_completions/src/completions/new_ins.gd")
 const ArrStruct = preload("res://addons/code_completions/src/completions/arr_struct.gd")
 const UnicodeCompletion = preload("res://addons/code_completions/src/completions/unicode_completion.gd")
+const NativeCompletion = preload("res://addons/code_completions/src/completions/native_completion.gd")
 
 var enum_completion:EnumCompletion
 var import_code_completion:ImportCodeCompletion
@@ -52,7 +53,7 @@ var new_ins:NewIns
 
 var arr_struct:ArrStruct
 var unicode_completion:UnicodeCompletion
-var native_completion:EditorCodeCompletion
+var native_completion:NativeCompletion
 
 const TF = UtilR.Profile.TimeFunction #TODO erase
 
@@ -168,9 +169,7 @@ func _init_plugins() -> void:
 	new_ins = NewIns.new()
 	arr_struct = ArrStruct.new()
 	unicode_completion = UnicodeCompletion.new()
-	
-	# optional completion
-	native_completion = load("res://addons/code_completions/src/completions/native_completion.gd").new()
+	native_completion = NativeCompletion.new()
 	
 	setting_helper = SettingHelperEditor.new()
 	var plugins = _get_plugins()
