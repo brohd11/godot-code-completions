@@ -677,27 +677,61 @@ class ExampleAlias:
 ## Dictionary should be code completion shape, you can use 
 ## EditorCodeCompletion.get_code_complete_static() to create the dict.
 
+const _STD_PATH = "res://addons/code_completions/src/class/default_alias.gd"
+const _SCRIPT_EXT_PATH = "res://addons/script_editor_extensions/vendor/addons/code_completions/src/class/default_alias.gd"
+const _ED_EXT_PATH = "res://addons/editor_extensions/vendor/addons/code_completions/src/class/default_alias.gd"
+
 const example_arr := ["option1", "option2"]
-const ready := "func _ready() -> void:\n\tpass"
+const ready := "func _ready() -> void:
+	pass"
 
 #region Builtins
-const DefaultAliases = preload("{default_alias_path}")
+
+static func _call_method(callable:String, args:=[]):
+	for p in [_STD_PATH, _SCRIPT_EXT_PATH, _ED_EXT_PATH]:
+		if FileAccess.file_exists(p):
+			return load(p).callv(callable, args)
+	return ""
 
 static func fori(collection):
-	return DefaultAliases.fori(collection)
+	return _call_method("fori", [collection])
 static func forib(collection):
-	return DefaultAliases.forib(collection)
+	return _call_method("forib", [collection])
 static func forloop(iterator:String, collection:String):
-	return DefaultAliases.forloop(iterator, collection)
+	return _call_method("forloop", [iterator, collection])
 
 static func icon():
-	return DefaultAliases.icon()
+	return _call_method("icon")
 static func edicon():
-	return DefaultAliases.edicon()
+	return _call_method("edicon")
 
 static func setget(name, type:= "int") -> String:
-	return DefaultAliases.setget(name, type)
+	return _call_method("setget", [name, type])
 static func drop(name:String):
-	return DefaultAliases.drop(name)
+	return _call_method("drop", [name])
 
-#endregion"""
+#endregion
+
+#region DirectCalls
+#
+# const DefaultAliases = preload("res://addons/code_completions/src/class/default_alias.gd")
+
+# static func fori(collection):
+# 	return DefaultAliases.fori(collection)
+# static func forib(collection):
+# 	return DefaultAliases.forib(collection)
+# static func forloop(iterator:String, collection:String):
+# 	return DefaultAliases.forloop(iterator, collection)
+
+# static func icon():
+# 	return DefaultAliases.icon()
+# static func edicon():
+# 	return DefaultAliases.edicon()
+
+# static func setget(name, type:= "int") -> String:
+# 	return DefaultAliases.setget(name, type)
+# static func drop(name:String):
+# 	return DefaultAliases.drop(name)
+
+#endregion
+"""
